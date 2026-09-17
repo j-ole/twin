@@ -109,6 +109,11 @@ func (screen *FakeScreen) GetCell(column int, row int) StyledRune {
 func (screen *FakeScreen) SetProgress(state ProgressState, percent int) {
 }
 
+// ShowCursor does nothing, since a FakeScreen has no real terminal to show a
+// cursor on.
+func (screen *FakeScreen) ShowCursor(column int, row int) {
+}
+
 // Show does nothing, since a FakeScreen has no real terminal to render into.
 func (screen *FakeScreen) Show() {
 }
