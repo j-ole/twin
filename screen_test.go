@@ -46,6 +46,67 @@ func TestConsumeEncodedEvent(t *testing.T) {
 	assertEncode(t, "1234", EventRune{Rune: '1'}, "234")
 }
 
+// With Alternate Scroll Mode (1007), some terminals (Contour, Alacritty) send
+// mouse wheel scrolling as SS3 arrows, but arrow key presses as CSI arrows. We
+// turn application cursor keys off when entering the alternate screen, so key
+// presses never arrive as SS3. That makes SS3 arrows mouse wheel events.
+func TestConsumeEncodedEventSS3ArrowsAreScrolling(t *testing.T) {
+	assertEncode(t, "\x1bOA", EventMouse{Buttons: MouseWheelUp}, "")
+	assertEncode(t, "\x1bOB", EventMouse{Buttons: MouseWheelDown}, "")
+	assertEncode(t, "\x1bOC", EventMouse{Buttons: MouseWheelRight}, "")
+	assertEncode(t, "\x1bOD", EventMouse{Buttons: MouseWheelLeft}, "")
+
+	// Scrolling often arrives as several arrows in one read
+	assertEncode(t, "\x1bOB\x1bOB", EventMouse{Buttons: MouseWheelDown}, "\x1bOB")
+}
+
+// With default settings, Terminal.app sends Option-Left and Option-Right as the
+// Emacs style word movement keys ESC b and ESC f. They are Alt-Left and
+// Alt-Right to the user.
+func TestConsumeEncodedEventEmacsWordMovementIsAltArrows(t *testing.T) {
+	assertEncode(t, "\x1bb", EventKeyCode{KeyCode: KeyAltLeft}, "")
+	assertEncode(t, "\x1bf", EventKeyCode{KeyCode: KeyAltRight}, "")
+}
+
+// Application cursor keys make arrow key presses arrive as SS3 arrows, which we
+// treat as mouse wheel scrolling. Other programs, like zsh with "echoti smkx",
+// can leave application cursor keys on, so we must turn them off ourselves.
+//
+// "echoti smkx" also turns on application keypad mode, which in some terminals
+// makes keypad arrows arrive as SS3 arrows. So we turn that off as well.
+//
+// Ref: https://github.com/walles/moor/issues/138
+func TestEnteringAlternateScreenDisablesApplicationCursorKeys(t *testing.T) {
+	screen, _, output := newPipeTestScreen(t)
+
+	screen.renderLock.Lock()
+	screen.enterAlternateScreenSessionLocked()
+	screen.renderLock.Unlock()
+
+	assert.Assert(t, strings.Contains(output(), "\x1b[?1l"), humanizeLowASCII(output()))
+	assert.Assert(t, strings.Contains(output(), "\x1b>"), humanizeLowASCII(output()))
+}
+
+// Up to Contour 0.7.0, both Alternate Scroll Mode (1007) and application cursor
+// keys decide how mouse wheel scrolling is encoded, and whichever is set last
+// wins.
+// Enabling 1007 last makes scrolling arrive as SS3 arrows, telling it apart
+// from arrow key presses.
+//
+// Ref: terminal-probe/results.md
+func TestEnteringAlternateScreenEnablesAlternateScrollLast(t *testing.T) {
+	screen, _, output := newPipeTestScreen(t)
+
+	screen.renderLock.Lock()
+	screen.enterAlternateScreenSessionLocked()
+	screen.renderLock.Unlock()
+
+	applicationCursorKeysOff := strings.Index(output(), "\x1b[?1l")
+	alternateScrollOn := strings.Index(output(), "\x1b[?1007h")
+	assert.Assert(t, applicationCursorKeysOff >= 0, humanizeLowASCII(output()))
+	assert.Assert(t, alternateScrollOn > applicationCursorKeysOff, humanizeLowASCII(output()))
+}
+
 // Unsupported escape sequences should be dropped, but only those. Whatever comes
 // after them must survive.
 func assertDropsUnsupported(t *testing.T, unsupported string) {
